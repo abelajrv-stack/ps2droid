@@ -13,12 +13,12 @@ android {
         applicationId = "com.ps2droid.emu"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.0.0"
+        versionCode = 5
+        versionName = "2.0.1"
 
         externalNativeBuild {
             cmake {
-                cppFlags += "-std=c++20"
+                cppFlags += listOf("-std=c++20", "-DNDEBUG", "-O3")
                 arguments += listOf("-DANDROID_STL=c++_shared")
             }
         }

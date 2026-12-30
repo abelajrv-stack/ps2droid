@@ -47,6 +47,7 @@ object NativeEmulator {
     external fun nativeGetCpuTopology(): String
     external fun nativeHasNeon(): Boolean
     external fun nativeSetAudioMuted(muted: Boolean)
+    external fun nativeSetAudioActive(active: Boolean)
     external fun nativeLoadDemo(): Boolean
     external fun nativeLoadElf(bytes: ByteArray, label: String): String
     external fun nativeLoadIsoFd(fd: Int, label: String): String

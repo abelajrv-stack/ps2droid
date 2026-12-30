@@ -108,11 +108,16 @@ object PlayEngineController {
     }
 
     fun attachSurface(surface: Surface?) {
-        if (!isInitialized) return
         synchronized(lock) {
+            if (!isInitialized) {
+                if (surface != null && surface.isValid) currentSurface = surface
+                return
+            }
             if (surface != null && surface.isValid) {
                 currentSurface = surface
-                NativeInterop.setupGsHandler(surface)
+                if (hasLoadedGame) {
+                    try { NativeInterop.setupGsHandler(surface) } catch (_: Throwable) {}
+                }
             }
         }
     }
@@ -184,7 +189,19 @@ object PlayEngineController {
     @Volatile
     private var currentGamePath: String? = null
 
-    suspend fun launchFromUri(context: Context, uri: Uri, displayName: String): Pair<Boolean, String> =
+    suspend fun launchFromUri(context: Context, uri: Uri, displayName: String): Pair<Boolean, String> {
+        val res = try {
+            launchFromUriIo(context, uri, displayName)
+        } catch (t: Throwable) {
+            false to "Error al abrir $displayName: ${t.message ?: t.javaClass.simpleName}"
+        }
+        if (res.first) {
+            withContext(Dispatchers.Main) { startRendering() }
+        }
+        return res
+    }
+
+    private suspend fun launchFromUriIo(context: Context, uri: Uri, displayName: String): Pair<Boolean, String> =
         withContext(Dispatchers.IO) {
             if (!ensureInitialized(context)) {
                 return@withContext false to "No se pudo inicializar libPlay.so."
@@ -230,10 +247,11 @@ object PlayEngineController {
                 }
             }
 
-            launchPath(targetPath, bootTitle)
+            bootOnly(targetPath, bootTitle)
         }
 
-    private fun launchPath(path: String, title: String): Pair<Boolean, String> = synchronized(lock) {
+    /** Boots the disc image / ELF (no GS handler, no resume). Safe to call from any thread. */
+    private fun bootOnly(path: String, title: String): Pair<Boolean, String> = synchronized(lock) {
         return try {
             pause()
             if (BootablesInterop.IsBootableExecutablePath(path) || path.lowercase().endsWith(".elf")) {
@@ -245,18 +263,32 @@ object PlayEngineController {
             loadedTitle = title
             hasLoadedGame = true
             StatsManager.clearStats()
-            val surf = currentSurface
-            if (surf != null && surf.isValid) {
-                NativeInterop.setupGsHandler(surf)
-                NativeInterop.resumeVirtualMachine()
-                isRunning = true
-            }
             true to "Play! inició: $title"
         } catch (t: Throwable) {
             hasLoadedGame = false
             isRunning = false
             false to "Error al arrancar disco: ${t.message ?: t.javaClass.simpleName}"
         }
+    }
+
+    /** Creates the GS handler on the current (Main) thread and resumes the VM. */
+    private fun startRendering() = synchronized(lock) {
+        try {
+            val surf = currentSurface
+            if (hasLoadedGame && surf != null && surf.isValid) {
+                NativeInterop.setupGsHandler(surf)
+                NativeInterop.resumeVirtualMachine()
+                isRunning = true
+            }
+        } catch (_: Throwable) {
+            isRunning = false
+        }
+    }
+
+    private fun launchPath(path: String, title: String): Pair<Boolean, String> {
+        val r = bootOnly(path, title)
+        if (r.first) startRendering()
+        return r
     }
 
     private fun extractDiscFromZip(context: Context, uri: Uri): File? {

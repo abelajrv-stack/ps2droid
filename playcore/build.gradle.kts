@@ -21,7 +21,8 @@ android {
                     "-DBUILD_TESTS=OFF",
                     "-DBUILD_PLAY=ON"
                 )
-                cppFlags += "-frtti"
+                cFlags += listOf("-DNDEBUG", "-O3")
+                cppFlags += listOf("-frtti", "-DNDEBUG", "-O3")
                 targets += "Play"
             }
         }

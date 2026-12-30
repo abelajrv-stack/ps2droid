@@ -144,14 +144,21 @@ Java_com_ps2droid_emu_NativeEmulator_nativeInit(JNIEnv*, jobject) {
     if (!g_rt.sys) {
         g_rt.sys = std::make_unique<ps2::PS2System>();
         g_rt.sys->load_builtin_demo();
-        g_rt.audio.start(&g_rt.sys->spu2());
-        LOGI("PS2Droid complete core initialized (NEON=%d, AAudio=%d).",
-             ps2::GraphicsSynthesizer::has_neon_support() ? 1 : 0,
-             g_rt.audio.is_running() ? 1 : 0);
-    } else if (!g_rt.audio.is_running()) {
-        g_rt.audio.start(&g_rt.sys->spu2());
+        LOGI("PS2Droid complete core initialized (NEON=%d). Audio is started on demand.",
+             ps2::GraphicsSynthesizer::has_neon_support() ? 1 : 0);
     }
     g_rt.start_thread();
+}
+
+JNIEXPORT void JNICALL
+Java_com_ps2droid_emu_NativeEmulator_nativeSetAudioActive(JNIEnv*, jobject, jboolean active) {
+    std::lock_guard<std::mutex> lock(g_rt.sys_mutex);
+    if (!g_rt.sys) return;
+    if (active == JNI_TRUE) {
+        if (!g_rt.audio.is_running()) g_rt.audio.start(&g_rt.sys->spu2());
+    } else {
+        g_rt.audio.stop();
+    }
 }
 
 JNIEXPORT void JNICALL

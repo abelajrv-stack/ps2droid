@@ -91,6 +91,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        installCrashLogger()
+        showPreviousCrashIfAny()
         PlayEngineController.ensureInitialized(this)
         NativeEmulator.nativeInit()
         // Edu Core starts paused & muted while Play! Real-Game Core is active by default
@@ -116,15 +118,42 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun installCrashLogger() {
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching {
+                java.io.File(filesDir, "last_crash.txt").writeText(
+                    "Thread: ${t.name}\n" + android.util.Log.getStackTraceString(e)
+                )
+            }
+            prev?.uncaughtException(t, e)
+        }
+    }
+
+    private fun showPreviousCrashIfAny() {
+        val f = java.io.File(filesDir, "last_crash.txt")
+        if (!f.exists()) return
+        val text = runCatching { f.readText().take(3000) }.getOrDefault("")
+        f.delete()
+        if (text.isBlank()) return
+        android.app.AlertDialog.Builder(this)
+            .setTitle("PS2Droid se cerró inesperadamente")
+            .setMessage(text)
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
     override fun onPause() {
         super.onPause()
         PlayEngineController.pause()
         NativeEmulator.nativeSetAudioMuted(true)
+        if (currentEngineMode == EngineMode.EDU) NativeEmulator.nativeSetAudioActive(false)
     }
 
     override fun onResume() {
         super.onResume()
         if (currentEngineMode == EngineMode.EDU) {
+            NativeEmulator.nativeSetAudioActive(true)
             NativeEmulator.nativeSetAudioMuted(false)
         } else {
             PlayEngineController.resume()
@@ -390,10 +419,12 @@ fun PS2EmulatorScreen(
         if (target == EngineMode.PLAY) {
             NativeEmulator.nativeSetPaused(true)
             NativeEmulator.nativeSetAudioMuted(true)
+            NativeEmulator.nativeSetAudioActive(false)
             PlayEngineController.setAudioMuted(audioMuted)
             if (!playPaused) PlayEngineController.resume()
         } else {
             PlayEngineController.pause()
+            NativeEmulator.nativeSetAudioActive(true)
             NativeEmulator.nativeSetPaused(eduPaused)
             NativeEmulator.nativeSetAudioMuted(audioMuted)
         }

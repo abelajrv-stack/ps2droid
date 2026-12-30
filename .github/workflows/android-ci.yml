@@ -32,9 +32,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
       - name: Install NDK 28 and CMake 3.22.1
-        run: yes | sdkmanager "ndk;28.2.13676358" "cmake;3.22.1"
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          yes | "$SDKMANAGER" "ndk;28.2.13676358" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0"
       - name: Setup Gradle 8.8
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -54,6 +56,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
+          gh release delete "$TAG" --yes 2>/dev/null || true
           gh release create "$TAG" PS2Droid-v1.0.apk \
             --title "PS2Droid $TAG (Android ARM64 NEON + x86_64)" \
             --notes "Emulador educativo completo de PlayStation 2 para Android (Fases 1 a 5): EE MIPS R5900 + COP1 FPU + VU0/VU1 NEON + VIF1 + GS 3D Z-Buffer + SPU2 AAudio 48kHz + IOP + ISO 9660 + Save States + Optimización para MediaTek Helio G81+, Dimensity 7000+, Samsung Exynos 1300+ y Qualcomm Snapdragon 6+."

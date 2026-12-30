@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Memory
@@ -32,8 +34,6 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -352,7 +352,7 @@ fun PS2EmulatorScreen(
                         SmallIconAction(Icons.Default.Save, "Guardar Estado") { quickSave() }
                         SmallIconAction(Icons.Default.Restore, "Cargar Estado") { quickLoad() }
                         SmallIconAction(
-                            if (audioMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                            if (audioMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                             "Audio SPU2"
                         ) {
                             audioMuted = !audioMuted
@@ -416,7 +416,7 @@ fun PS2EmulatorScreen(
                             biosPicker.launch(arrayOf("*/*"))
                         }
                         SmallIconAction(
-                            if (audioMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                            if (audioMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                             "Audio SPU2",
                             tint = if (audioMuted) Color(0xFFF87171) else PsCyan
                         ) {

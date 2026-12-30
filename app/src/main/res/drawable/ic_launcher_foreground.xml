@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer subtle electric blue badge ring (fits safely inside adaptive 66dp safe zone) -->
+    <path
+        android:pathData="M54,20 A34,34 0 1,1 53.99,20 Z"
+        android:strokeWidth="1.8"
+        android:strokeColor="#5500E5FF"
+        android:fillColor="#00000000" />
+
+    <!-- 3D Isometric VU0 Cube: Top face (Electric Cyan) -->
+    <path android:pathData="M54,25 L75,37 L54,49 L33,37 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="33"
+                android:startY="25"
+                android:endX="75"
+                android:endY="49"
+                android:startColor="#00E5FF"
+                android:endColor="#2979FF" />
+        </aapt:attr>
+    </path>
+
+    <!-- 3D Isometric VU0 Cube: Left face (PlayStation Royal Blue) -->
+    <path android:pathData="M33,37 L54,49 L54,73 L33,61 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="33"
+                android:startY="37"
+                android:endX="54"
+                android:endY="73"
+                android:startColor="#2979FF"
+                android:endColor="#153B9E" />
+        </aapt:attr>
+    </path>
+
+    <!-- 3D Isometric VU0 Cube: Right face (Neon Violet-Magenta Gouraud) -->
+    <path android:pathData="M75,37 L54,49 L54,73 L75,61 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="75"
+                android:startY="37"
+                android:endX="54"
+                android:endY="73"
+                android:startColor="#A855F7"
+                android:endColor="#3B1D8F" />
+        </aapt:attr>
+    </path>
+
+    <!-- Crisp glowing wireframe edges -->
+    <path
+        android:pathData="M54,25 L75,37 L75,61 L54,73 L33,61 L33,37 Z M33,37 L54,49 L75,37 M54,49 L54,73"
+        android:strokeWidth="1.4"
+        android:strokeColor="#CCFFFFFF"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+
+    <!-- Iconic PS2 geometric button dots underneath the cube -->
+    <!-- Triangle (Emerald) -->
+    <path
+        android:pathData="M38,79 L41,84 L35,84 Z"
+        android:fillColor="#34D399" />
+    <!-- Square (Pink) -->
+    <path
+        android:pathData="M47,79.5 L51.5,79.5 L51.5,84 L47,84 Z"
+        android:fillColor="#F472B6" />
+    <!-- Cross (Blue) -->
+    <path
+        android:pathData="M57,79.5 L61.5,84 M61.5,79.5 L57,84"
+        android:strokeWidth="1.6"
+        android:strokeColor="#60A5FA"
+        android:strokeLineCap="round" />
+    <!-- Circle (Coral) -->
+    <path
+        android:pathData="M69.5,79.5 A2.25,2.25 0 1,1 69.49,79.5 Z"
+        android:strokeWidth="1.5"
+        android:strokeColor="#F87171"
+        android:fillColor="#00000000" />
+</vector>

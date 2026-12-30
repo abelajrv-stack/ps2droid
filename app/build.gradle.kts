@@ -13,8 +13,8 @@ android {
         applicationId = "com.ps2droid.emu"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         externalNativeBuild {
             cmake {
@@ -28,9 +28,34 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("PS2DROID_KEYSTORE_PATH")
+                ?: rootProject.file("keystore/ps2droid-release.jks").absolutePath
+            val ksFile = file(ksPath)
+            if (ksFile.exists()) {
+                storeFile = ksFile
+                storePassword = System.getenv("PS2DROID_STORE_PASSWORD") ?: "ps2droid2026"
+                keyAlias = System.getenv("PS2DROID_KEY_ALIAS") ?: "ps2droid"
+                keyPassword = System.getenv("PS2DROID_KEY_PASSWORD") ?: "ps2droid2026"
+            }
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
+    }
+
     buildTypes {
         release {
+            isDebuggable = false
             isMinifyEnabled = false
+            isShrinkResources = false
+            val relKs = signingConfigs.getByName("release")
+            signingConfig = if (relKs.storeFile?.exists() == true) {
+                relKs
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

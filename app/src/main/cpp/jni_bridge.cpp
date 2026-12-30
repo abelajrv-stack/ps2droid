@@ -270,8 +270,7 @@ Java_com_ps2droid_emu_NativeEmulator_nativeLoadIsoFd(JNIEnv* env, jobject, jint 
     std::lock_guard<std::mutex> lock(g_rt.sys_mutex);
     if (!g_rt.sys || fd < 0) return env->NewStringUTF("Descriptor ISO inválido");
 
-    std::string proc_path = "/proc/self/fd/" + std::to_string(static_cast<int>(fd));
-    auto res = g_rt.sys->load_iso_file(proc_path, jstring_to_std(env, label));
+    auto res = g_rt.sys->load_iso_fd(static_cast<int>(fd), jstring_to_std(env, label));
     return env->NewStringUTF(res.ok ? "OK" : res.error.c_str());
 }
 

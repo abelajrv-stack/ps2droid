@@ -32,7 +32,12 @@ void Bus::reset() {
 }
 
 bool Bus::load_bios(const u8* data, std::size_t size) {
-    if (!data || size == 0 || size > BIOS_ROM_SIZE) return false;
+    if (!data || size < 64 * 1024 || size > BIOS_ROM_SIZE) return false;
+    // Reject compressed archives (.zip, .7z, .rar) so compressed data isn't treated as MIPS ROM
+    if (size >= 4 && data[0] == 'P' && data[1] == 'K' && (data[2] == 3 || data[2] == 5)) return false;
+    if (size >= 4 && data[0] == '7' && data[1] == 'z' && data[2] == 0xBC && data[3] == 0xAF) return false;
+    if (size >= 4 && data[0] == 'R' && data[1] == 'a' && data[2] == 'r' && data[3] == '!') return false;
+
     std::fill(bios_.begin(), bios_.end(), 0);
     std::memcpy(bios_.data(), data, size);
     bios_loaded_ = true;

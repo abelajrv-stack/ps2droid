@@ -25,10 +25,13 @@ public:
 
     using ReadAtFn = std::function<bool(u64 offset, void* dst, std::size_t len)>;
 
-    // Extract boot ELF from a file path on disk (or /proc/self/fd/<fd> on Android SAF)
+    // Extract boot ELF from an already-open POSIX file descriptor (Android SAF ParcelFileDescriptor).
+    static IsoExtractResult extract_boot_elf_from_fd(int fd);
+
+    // Extract boot ELF from a file path on disk.
     static IsoExtractResult extract_boot_elf_from_file(const std::string& path);
 
-    // Extract boot ELF from an in-memory ISO buffer (ideal for unit tests / small homebrew ISOs)
+    // Extract boot ELF from an in-memory ISO buffer.
     static IsoExtractResult extract_boot_elf_from_memory(const u8* data, std::size_t size);
 
     // Generic streaming extractor

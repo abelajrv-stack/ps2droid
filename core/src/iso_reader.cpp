@@ -1,9 +1,14 @@
 #include "ps2/iso_reader.h"
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstring>
 #include <fstream>
 #include <sstream>
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace ps2 {
 
@@ -242,6 +247,54 @@ IsoExtractResult IsoReader::extract_boot_elf_from_memory(const u8* data, std::si
         },
         size
     );
+}
+
+IsoExtractResult IsoReader::extract_boot_elf_from_fd(int fd) {
+    IsoExtractResult r;
+#if defined(_WIN32)
+    (void)fd;
+    r.error = "Lectura por descriptor no soportada en Windows.";
+    return r;
+#else
+    if (fd < 0) {
+        r.error = "Descriptor de archivo ISO inválido.";
+        return r;
+    }
+
+    u64 total_size = 0;
+    struct stat st {};
+    if (fstat(fd, &st) == 0 && st.st_size > 0) {
+        total_size = static_cast<u64>(st.st_size);
+    } else {
+        off_t end_pos = lseek(fd, 0, SEEK_END);
+        if (end_pos <= 0) {
+            r.error = std::string("No se pudo determinar el tamaño del ISO (") + std::strerror(errno) + ").";
+            return r;
+        }
+        total_size = static_cast<u64>(end_pos);
+    }
+
+    return extract_boot_elf(
+        [fd, total_size](u64 offset, void* dst, std::size_t len) -> bool {
+            if (offset + len > total_size) return false;
+            u8* out = static_cast<u8*>(dst);
+            std::size_t done = 0;
+            while (done < len) {
+                off_t cur_off = static_cast<off_t>(offset + done);
+                ssize_t n = pread(fd, out + done, len - done, cur_off);
+                if (n < 0 && errno == EINTR) continue;
+                if (n < 0 && (errno == ESPIPE || errno == EINVAL)) {
+                    if (lseek(fd, cur_off, SEEK_SET) < 0) return false;
+                    n = read(fd, out + done, len - done);
+                }
+                if (n <= 0) return false;
+                done += static_cast<std::size_t>(n);
+            }
+            return true;
+        },
+        total_size
+    );
+#endif
 }
 
 IsoExtractResult IsoReader::extract_boot_elf_from_file(const std::string& path) {

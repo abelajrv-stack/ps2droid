@@ -4,8 +4,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <iostream>
 #include <set>
+#include <unistd.h>
 #include <vector>
 
 using namespace ps2;
@@ -20,7 +22,12 @@ static void test_bus_and_kseg_mirroring() {
     u128 q = sys.bus().read128(EE_SCRATCHPAD_BASE + 16);
     assert(q.lo == 0x1122334455667788ULL);
     assert(q.hi == 0x99AABBCCDDEEFF00ULL);
-    std::cout << "[PASS] Bus KSEG0/KSEG1 mirroring & Scratchpad 128-bit\n";
+
+    // Reject ZIP magic header in load_bios
+    const u8 fake_zip[64 * 1024] = {'P', 'K', 3, 4};
+    assert(!sys.load_bios(fake_zip, sizeof(fake_zip), "fake.zip"));
+
+    std::cout << "[PASS] Bus KSEG0/KSEG1 mirroring, Scratchpad 128-bit & ZIP BIOS rejection\n";
 }
 
 static void test_ee_alu_delay_slot_and_mmi() {
@@ -42,7 +49,23 @@ static void test_ee_alu_delay_slot_and_mmi() {
     assert(sys.ee().gpr(11).ud[0] == 10);
     assert(sys.ee().gpr(11).ud[1] == 42);
     assert(sys.ee().gpr(0).ud[0] == 0);
-    std::cout << "[PASS] EE ALU, branch delay slot, decode cache & R5900 128-bit MMI\n";
+
+    // Test unaligned LWL/LWR & SetupThread (0x3C) HLE syscall
+    sys.bus().write32(0x00200000u, 0x11223344u);
+    sys.bus().write32(0x00200004u, 0x55667788u);
+    u32 ubase = 0x00101000u;
+    sys.bus().write32(ubase + 0, (0x0Fu << 26) | (8u << 16) | 0x0020u);                 // lui $t0, 0x0020
+    sys.bus().write32(ubase + 4, (0x22u << 26) | (8u << 21) | (9u << 16) | 4u);        // lwl $t1, 4($t0) (msbyte=0x88 -> top byte)
+    sys.bus().write32(ubase + 8, (0x26u << 26) | (8u << 21) | (9u << 16) | 1u);        // lwr $t1, 1($t0) (bytes 1..4 -> 0x88112233)
+    sys.bus().write32(ubase + 12, (0x09u << 26) | (3u << 16) | 0x3Cu);                 // addiu $v1, $zero, 0x3C
+    sys.bus().write32(ubase + 16, (0x09u << 26) | (5u << 16) | 0xFFFFu);               // addiu $a1, $zero, -1
+    sys.bus().write32(ubase + 20, 0x0000000Cu);                                        // syscall
+    sys.ee().reset(ubase);
+    for (int i = 0; i < 6; ++i) sys.step_instruction();
+    assert(sys.ee().gpr(9).uw[0] == 0x88112233u);
+    assert(sys.ee().gpr(2).uw[0] == 0x01FF0000u);
+
+    std::cout << "[PASS] EE ALU, delay slot, decode cache, MMI, LWL/LWR & SetupThread syscall\n";
 }
 
 static void test_ee_cop1_fpu() {
@@ -182,7 +205,16 @@ static void test_iso9660_boot_and_save_states() {
     // Sector 19+: ELF executable
     std::memcpy(iso.data() + 19 * SEC, elf.data(), elf.size());
 
-    // Mount ISO directly into PS2System!
+    // Also verify direct POSIX fd streaming (Android SAF ParcelFileDescriptor path!)
+    FILE* tmpf = std::tmpfile();
+    assert(tmpf != nullptr);
+    assert(std::fwrite(iso.data(), 1, iso.size(), tmpf) == iso.size());
+    std::fflush(tmpf);
+    PS2System sys_fd;
+    assert(sys_fd.load_iso_fd(fileno(tmpf), "FD_TEST.ISO").ok);
+    std::fclose(tmpf);
+
+    // Mount ISO directly from memory as well
     PS2System sys;
     ElfLoadResult load_res = sys.load_iso_memory(iso.data(), iso.size(), "TEST.ISO");
     assert(load_res.ok);

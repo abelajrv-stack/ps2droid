@@ -1,5 +1,6 @@
 #include "ps2/ps2_system.h"
 #include "ps2/demo_homebrew.h"
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -163,20 +164,38 @@ void PS2System::reset() {
     ee_.reset(EE_RESET_VECTOR);
     frame_count_ = 0;
     last_frame_us_ = 0;
+    total_gs_primitives_ = 0;
+    no_video_warned_ = false;
     paused_ = false;
     push_log("Sistema PS2 reiniciado (EE+COP1+VU0/1+VIF1+GS+IOP+SIF+SPU2)");
 }
 
 bool PS2System::load_bios(const u8* data, std::size_t size, const std::string& label) {
-    reset();
     if (!bus_.load_bios(data, size)) {
-        push_log("Error al cargar BIOS: tamaño inválido (máx 4 MB).");
+        push_log("Error BIOS: archivo comprimido (.zip/.7z/.rar) o tamaño inválido (debe ser .bin de 512KB–4MB).");
         return false;
     }
-    ee_.reset(EE_RESET_VECTOR);
-    loaded_title_ = "BIOS: " + label;
-    char buf[96];
-    std::snprintf(buf, sizeof(buf), "BIOS cargada (%zu bytes). Arrancando desde 0xBFC00000", size);
+
+    // Look for standard Sony ROMVER tag (e.g. "0200AC20040614") inside the ROM
+    std::string romver;
+    if (size >= 16) {
+        for (std::size_t i = 0; i + 14 < std::min<std::size_t>(size, 512 * 1024); ++i) {
+            if ((data[i] == '0' || data[i] == '1' || data[i] == '2') &&
+                std::isdigit(data[i + 1]) && std::isdigit(data[i + 2]) && std::isdigit(data[i + 3]) &&
+                (data[i + 4] == 'A' || data[i + 4] == 'E' || data[i + 4] == 'J' || data[i + 4] == 'C' || data[i + 4] == 'H') &&
+                data[i + 6] == '2' && data[i + 7] == '0') {
+                romver.assign(reinterpret_cast<const char*>(data + i), 14);
+                break;
+            }
+        }
+    }
+
+    bios_label_ = romver.empty() ? label : (label + " [ROM " + romver.substr(0, 6) + "]");
+    char buf[160];
+    std::snprintf(buf, sizeof(buf),
+                  "BIOS verificada y guardada (%zu KB%s). Lista para ejecutar .ISO / .ELF.",
+                  size / 1024,
+                  romver.empty() ? "" : (", ROMVER " + romver).c_str());
     push_log(buf);
     return true;
 }
@@ -196,6 +215,20 @@ ElfLoadResult PS2System::load_elf(const u8* data, std::size_t size, const std::s
                   label.c_str(), res.entry_point, res.bytes_loaded);
     push_log(buf);
     return res;
+}
+
+ElfLoadResult PS2System::load_iso_fd(int fd, const std::string& label) {
+    IsoExtractResult iso = IsoReader::extract_boot_elf_from_fd(fd);
+    if (!iso.ok) {
+        ElfLoadResult err;
+        err.error = iso.error;
+        push_log("Error ISO: " + iso.error);
+        return err;
+    }
+    std::string title = label;
+    if (!iso.volume_id.empty()) title += " [" + iso.volume_id + "]";
+    push_log("ISO 9660 montado: " + iso.boot_path);
+    return load_elf(iso.elf_bytes.data(), iso.elf_bytes.size(), title);
 }
 
 ElfLoadResult PS2System::load_iso_file(const std::string& path, const std::string& label) {
@@ -321,6 +354,11 @@ void PS2System::run_frame(u32 max_steps) {
     gs_.on_vsync();
     bus_.raise_intc(2);
     ++frame_count_;
+    total_gs_primitives_ += gs_.primitives_drawn();
+    if (!no_video_warned_ && frame_count_ == 60 && total_gs_primitives_ == 0) {
+        no_video_warned_ = true;
+        push_log("Aviso: el ejecutable lleva 60 frames sin dibujar primitivas GS (juegos comerciales requieren RPC IOP/CDVD y microcódigo VU1 completo).");
+    }
 
     auto dt = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - t0

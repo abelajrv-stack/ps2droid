@@ -1,15 +1,18 @@
 package com.ps2droid.emu
 
+import android.content.Context
 import android.content.res.Configuration
 import android.net.Uri
 import android.opengl.GLSurfaceView
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -49,8 +52,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.ZipInputStream
 
 private val BgObsidian = Color(0xFF070B14)
 private val CardSurface = Color(0xFF101829)
@@ -62,6 +71,7 @@ class MainActivity : ComponentActivity() {
     private var padMask = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         NativeEmulator.nativeInit()
 
@@ -140,17 +150,135 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private suspend fun loadGameFromUri(context: Context, uri: Uri, displayName: String): Pair<Boolean, String> =
+    withContext(Dispatchers.IO) {
+        val lower = displayName.lowercase()
+        if (lower.endsWith(".7z") || lower.endsWith(".rar") || lower.endsWith(".chd") || lower.endsWith(".cso")) {
+            return@withContext false to "Formato comprimido no soportado directo ($displayName). Extrae el .iso o .elf primero (o usa .zip)."
+        }
+
+        // Peek first 4 bytes to detect ZIP magic ("PK\x03\x04") even if extension is unusual
+        val magic = ByteArray(4)
+        val isZip = context.contentResolver.openInputStream(uri)?.use { it.read(magic) == 4 && magic[0] == 'P'.code.toByte() && magic[1] == 'K'.code.toByte() } ?: false
+
+        if (lower.endsWith(".zip") || isZip) {
+            context.contentResolver.openInputStream(uri)?.use { raw ->
+                ZipInputStream(raw).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        if (!entry.isDirectory) {
+                            val ename = entry.name.substringAfterLast('/')
+                            val elower = ename.lowercase()
+                            if (elower.endsWith(".iso")) {
+                                val tmpIso = File(context.cacheDir, "streamed_disc.iso")
+                                FileOutputStream(tmpIso).use { fos ->
+                                    val buf = ByteArray(64 * 1024)
+                                    while (true) {
+                                        val n = zis.read(buf)
+                                        if (n <= 0) break
+                                        fos.write(buf, 0, n)
+                                    }
+                                }
+                                ParcelFileDescriptor.open(tmpIso, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                                    val res = NativeEmulator.nativeLoadIsoFd(pfd.fd, ename)
+                                    tmpIso.delete()
+                                    return@withContext (res == "OK") to if (res == "OK") "ISO cargado: $ename" else "Error ISO: $res"
+                                }
+                            } else if (elower.endsWith(".elf")) {
+                                val bytes = zis.readBytes()
+                                val res = NativeEmulator.nativeLoadElf(bytes, ename)
+                                return@withContext (res == "OK") to if (res == "OK") "ELF cargado: $ename" else "Error ELF: $res"
+                            }
+                        }
+                        entry = zis.nextEntry
+                    }
+                }
+            }
+            return@withContext false to "El .zip no contiene ningún archivo .iso o .elf válido."
+        }
+
+        if (lower.endsWith(".iso")) {
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                ?: return@withContext false to "No se pudo abrir el descriptor del ISO."
+            pfd.use {
+                val res = NativeEmulator.nativeLoadIsoFd(it.fd, displayName)
+                return@withContext (res == "OK") to if (res == "OK") "ISO cargado: $displayName" else "Error ISO: $res"
+            }
+        }
+
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: return@withContext false to "No se pudo leer el archivo $displayName"
+        val res = NativeEmulator.nativeLoadElf(bytes, displayName)
+        return@withContext (res == "OK") to if (res == "OK") "ELF cargado: $displayName" else "Error ELF: $res"
+    }
+
+private suspend fun loadBiosFromUri(context: Context, uri: Uri, displayName: String): Pair<Boolean, String> =
+    withContext(Dispatchers.IO) {
+        val lower = displayName.lowercase()
+        if (lower.endsWith(".7z") || lower.endsWith(".rar")) {
+            return@withContext false to "Descomprime el archivo .7z/.rar a .bin o .zip primero."
+        }
+
+        val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: return@withContext false to "No se pudo leer el archivo BIOS."
+
+        // Auto-extract .zip BIOS archives (like ps2-0200a-20040614-100909.zip!)
+        val isZip = lower.endsWith(".zip") ||
+            (rawBytes.size >= 4 && rawBytes[0] == 'P'.code.toByte() && rawBytes[1] == 'K'.code.toByte())
+
+        if (isZip) {
+            ZipInputStream(rawBytes.inputStream()).use { zis ->
+                var bestName: String? = null
+                var bestBytes: ByteArray? = null
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory) {
+                        val ename = entry.name.substringAfterLast('/')
+                        val elower = ename.lowercase()
+                        if (elower.endsWith(".bin") || elower.endsWith(".rom") || elower.endsWith(".bios") || !elower.contains('.')) {
+                            val baos = ByteArrayOutputStream()
+                            val buf = ByteArray(16 * 1024)
+                            while (true) {
+                                val n = zis.read(buf)
+                                if (n <= 0) break
+                                baos.write(buf, 0, n)
+                                if (baos.size() > 4 * 1024 * 1024 + 1024) break
+                            }
+                            val data = baos.toByteArray()
+                            if (data.size in (64 * 1024)..(4 * 1024 * 1024)) {
+                                bestName = ename
+                                bestBytes = data
+                                break
+                            }
+                        }
+                    }
+                    entry = zis.nextEntry
+                }
+                if (bestBytes != null && bestName != null) {
+                    val ok = NativeEmulator.nativeLoadBios(bestBytes, bestName)
+                    return@withContext ok to if (ok) "BIOS extraída y verificada: $bestName" else "El archivo dentro del .zip no es una BIOS PS2 válida."
+                }
+            }
+            return@withContext false to "No se encontró una BIOS .bin (512KB–4MB) dentro de $displayName."
+        }
+
+        val ok = NativeEmulator.nativeLoadBios(rawBytes, displayName)
+        return@withContext ok to if (ok) "BIOS verificada: $displayName" else "Archivo BIOS inválido (debe ser .bin de 512KB–4MB o .zip)."
+    }
+
 @Composable
 fun PS2EmulatorScreen(
     onButtonChanged: (bit: Int, pressed: Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     var paused by remember { mutableStateOf(false) }
     var audioMuted by remember { mutableStateOf(false) }
     var showDebugger by remember { mutableStateOf(true) }
     var showSocSheet by remember { mutableStateOf(false) }
+    var isLoadingFile by remember { mutableStateOf(false) }
     var snapshot by remember { mutableStateOf(DebugSnapshotUi()) }
 
     var detectedHw by remember {
@@ -229,47 +357,27 @@ fun PS2EmulatorScreen(
         return fallback
     }
 
-    // Unified ISO / ELF launcher (streams multi-GB .iso via ParcelFileDescriptor!)
     val gamePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val name = queryDisplayName(uri, "game.elf")
-            if (name.lowercase().endsWith(".iso")) {
-                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                    val res = NativeEmulator.nativeLoadIsoFd(pfd.fd, name)
-                    if (res == "OK") {
-                        paused = false
-                        Toast.makeText(context, "ISO cargado: $name", Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(context, "Error ISO: $res", Toast.LENGTH_LONG).show()
-                    }
-                }
-            } else {
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                if (bytes != null) {
-                    val res = NativeEmulator.nativeLoadElf(bytes, name)
-                    if (res == "OK") {
-                        paused = false
-                        Toast.makeText(context, "ELF cargado: $name", Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(context, "Error ELF: $res", Toast.LENGTH_LONG).show()
-                    }
-                }
+            isLoadingFile = true
+            scope.launch {
+                val (ok, msg) = loadGameFromUri(context, uri, name)
+                isLoadingFile = false
+                if (ok) paused = false
+                Toast.makeText(context, msg, if (ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
             }
         }
     }
 
     val biosPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            if (bytes != null) {
-                val name = queryDisplayName(uri, "ps2_bios.bin")
-                val ok = NativeEmulator.nativeLoadBios(bytes, name)
-                paused = false
-                Toast.makeText(
-                    context,
-                    if (ok) "BIOS cargada: $name" else "Archivo BIOS inválido (máx 4 MB)",
-                    Toast.LENGTH_SHORT
-                ).show()
+            val name = queryDisplayName(uri, "ps2_bios.bin")
+            isLoadingFile = true
+            scope.launch {
+                val (ok, msg) = loadBiosFromUri(context, uri, name)
+                isLoadingFile = false
+                Toast.makeText(context, msg, if (ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -301,25 +409,22 @@ fun PS2EmulatorScreen(
         color = BgObsidian
     ) {
         if (isLandscape) {
-            // Immersive Handheld Landscape Console Layout
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                // Full-height 4:3 PS2 OpenGL ES 3.0 Screen centered
                 Ps2ViewportBox(
                     glRenderer = glRenderer,
                     snapshot = snapshot,
+                    isLoading = isLoadingFile,
                     modifier = Modifier
                         .align(Alignment.Center)
                         .fillMaxHeight()
                         .aspectRatio(640f / 448f)
                 )
 
-                // Floating Left D-Pad + Top Actions
                 Column(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
@@ -340,7 +445,6 @@ fun PS2EmulatorScreen(
                     }
                 }
 
-                // Floating Right Face Buttons + Quick Tools
                 Column(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
@@ -377,27 +481,26 @@ fun PS2EmulatorScreen(
                 }
             }
         } else {
-            // Portrait Layout: Toolbar + Viewport + Controls/SaveState + Live Inspector + DualShock
+            // Portrait Layout with clean Safe-Drawing Insets and non-overlapping 2-line header
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                // Top bar
+                // Row 1: Brand + Subtitle + 3 compact exact-32dp icon actions (never overflows!)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
-                            text = "PS2Droid · Completo",
+                            text = "PS2Droid",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
+                            fontSize = 16.sp
                         )
                         Text(
                             text = snapshot.title,
@@ -408,13 +511,10 @@ fun PS2EmulatorScreen(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SmallActionChip("ISO/ELF", Icons.Default.FolderOpen) {
-                            gamePicker.launch(arrayOf("*/*"))
-                        }
-                        SmallActionChip("BIOS", Icons.Default.FolderOpen) {
-                            biosPicker.launch(arrayOf("*/*"))
-                        }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         SmallIconAction(
                             if (audioMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                             "Audio SPU2",
@@ -436,10 +536,29 @@ fun PS2EmulatorScreen(
                     }
                 }
 
+                // Row 2: Quick file & demo loaders
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SmallActionChip("Abrir ISO / ELF / ZIP", Icons.Default.FolderOpen, Modifier.weight(1f)) {
+                        gamePicker.launch(arrayOf("*/*"))
+                    }
+                    SmallActionChip("Cargar BIOS", Icons.Default.FolderOpen) {
+                        biosPicker.launch(arrayOf("*/*"))
+                    }
+                    SmallActionChip("Demo 3D", Icons.Default.Memory) {
+                        NativeEmulator.nativeLoadDemo()
+                        paused = false
+                    }
+                }
+
                 // OpenGL ES 3.0 PS2 Viewport
                 Ps2ViewportBox(
                     glRenderer = glRenderer,
                     snapshot = snapshot,
+                    isLoading = isLoadingFile,
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(640f / 448f)
@@ -507,13 +626,13 @@ fun PS2EmulatorScreen(
                     }
                 }
 
-                // Live Hardware Inspector (EE + COP1 + VU0 + IOP + VIF1 + SPU2 + GS)
+                // Live Hardware Inspector
                 if (showDebugger) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
-                            .heightIn(max = 148.dp)
+                            .heightIn(max = 140.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(CardSurface)
                             .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
@@ -556,7 +675,7 @@ fun PS2EmulatorScreen(
                                 color = Color(0xFF94A3B8),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 9.sp,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -626,6 +745,7 @@ fun PS2EmulatorScreen(
 private fun Ps2ViewportBox(
     glRenderer: Ps2GlRenderer,
     snapshot: DebugSnapshotUi,
+    isLoading: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -683,6 +803,23 @@ private fun Ps2ViewportBox(
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold
             )
+        }
+
+        if (isLoading) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xBB070B14)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(color = PsCyan, modifier = Modifier.size(32.dp))
+                    Text("Leyendo archivo PS2...", color = Color.White, fontSize = 12.sp)
+                }
+            }
         }
     }
 }
@@ -814,25 +951,29 @@ private fun SocOptimizationDialog(
 private fun SmallActionChip(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
+        modifier = modifier,
         shape = RoundedCornerShape(8.dp),
         color = CardSurface,
         border = BorderStroke(1.dp, BorderSubtle)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            horizontalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = null, tint = PsCyan, modifier = Modifier.size(13.dp))
-            Text(label, color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+            Icon(icon, contentDescription = null, tint = PsCyan, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         }
     }
 }
 
+// Uses Surface instead of Material 3 IconButton so it respects exact 32.dp size without hidden 48dp expansion!
 @Composable
 private fun SmallIconAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -841,15 +982,16 @@ private fun SmallIconAction(
     bg: Color = CardSurface,
     onClick: () -> Unit
 ) {
-    IconButton(
+    Surface(
         onClick = onClick,
-        modifier = Modifier
-            .size(32.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(8.dp))
+        modifier = Modifier.size(34.dp),
+        shape = RoundedCornerShape(8.dp),
+        color = bg,
+        border = BorderStroke(1.dp, BorderSubtle)
     ) {
-        Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(17.dp))
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(17.dp))
+        }
     }
 }
 

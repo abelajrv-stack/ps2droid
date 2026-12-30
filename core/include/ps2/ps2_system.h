@@ -64,9 +64,11 @@ public:
     void reset();
     bool load_bios(const u8* data, std::size_t size, const std::string& label = "BIOS");
     ElfLoadResult load_elf(const u8* data, std::size_t size, const std::string& label = "Homebrew ELF");
+    ElfLoadResult load_iso_fd(int fd, const std::string& label = "PS2 ISO");
     ElfLoadResult load_iso_file(const std::string& path, const std::string& label = "PS2 ISO");
     ElfLoadResult load_iso_memory(const u8* data, std::size_t size, const std::string& label = "PS2 ISO");
     bool load_builtin_demo();
+    bool has_bios() const { return bus_.has_bios(); }
 
     // Instant RLE-zero compressed Save States
     std::vector<u8> save_state() const;
@@ -121,7 +123,10 @@ private:
     bool paused_ = false;
     u64  frame_count_ = 0;
     u32  last_frame_us_ = 0;
+    u64  total_gs_primitives_ = 0;
+    bool no_video_warned_ = false;
     std::string loaded_title_ = "Sin programa cargado";
+    std::string bios_label_;
 
     mutable std::mutex log_mutex_;
     std::deque<std::string> logs_;

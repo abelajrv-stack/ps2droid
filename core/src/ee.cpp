@@ -252,6 +252,24 @@ u32 EmotionEngine::step() {
             gpr_[rt].sd[0] = gpr_[rs].sd[0] + simm;
             break;
 
+        case 0x1A: { // LDL (load doubleword left, little-endian)
+            u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm));
+            u64 aligned = bus_.read64(addr & ~7u);
+            u32 shift = (7u - (addr & 7u)) * 8u;
+            u64 mask = ~0ULL << shift;
+            gpr_[rt].ud[0] = (gpr_[rt].ud[0] & ~mask) | (aligned << shift);
+            break;
+        }
+
+        case 0x1B: { // LDR (load doubleword right, little-endian)
+            u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm));
+            u64 aligned = bus_.read64(addr & ~7u);
+            u32 shift = (addr & 7u) * 8u;
+            u64 mask = ~0ULL >> shift;
+            gpr_[rt].ud[0] = (gpr_[rt].ud[0] & ~mask) | (aligned >> shift);
+            break;
+        }
+
         case 0x1C: // R5900 MMI
             execute_mmi(instr);
             break;
@@ -280,6 +298,16 @@ u32 EmotionEngine::step() {
             break;
         }
 
+        case 0x22: { // LWL (load word left, little-endian)
+            u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm));
+            u32 aligned = bus_.read32(addr & ~3u);
+            u32 shift = (3u - (addr & 3u)) * 8u;
+            u32 mask = 0xFFFFFFFFu << shift;
+            u32 res = (gpr_[rt].uw[0] & ~mask) | (aligned << shift);
+            gpr_[rt].sd[0] = sign_ext32(res);
+            break;
+        }
+
         case 0x23: { // LW
             u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm));
             gpr_[rt].sd[0] = sign_ext32(bus_.read32(addr));
@@ -295,6 +323,16 @@ u32 EmotionEngine::step() {
         case 0x25: { // LHU
             u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm));
             gpr_[rt].ud[0] = bus_.read16(addr);
+            break;
+        }
+
+        case 0x26: { // LWR (load word right, little-endian)
+            u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm));
+            u32 aligned = bus_.read32(addr & ~3u);
+            u32 shift = (addr & 3u) * 8u;
+            u32 mask = 0xFFFFFFFFu >> shift;
+            u32 res = (gpr_[rt].uw[0] & ~mask) | (aligned >> shift);
+            gpr_[rt].sd[0] = sign_ext32(res);
             break;
         }
 
@@ -316,16 +354,63 @@ u32 EmotionEngine::step() {
             break;
         }
 
+        case 0x2A: { // SWL (store word left, little-endian)
+            u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm));
+            u32 base_addr = addr & ~3u;
+            u32 cur = bus_.read32(base_addr);
+            u32 shift = (3u - (addr & 3u)) * 8u;
+            u32 mask = 0xFFFFFFFFu >> shift;
+            bus_.write32(base_addr, (cur & ~mask) | (gpr_[rt].uw[0] >> shift));
+            break;
+        }
+
         case 0x2B: { // SW
             u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm));
             bus_.write32(addr, gpr_[rt].uw[0]);
             break;
         }
 
+        case 0x2C: { // SDL (store doubleword left, little-endian)
+            u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm));
+            u32 base_addr = addr & ~7u;
+            u64 cur = bus_.read64(base_addr);
+            u32 shift = (7u - (addr & 7u)) * 8u;
+            u64 mask = ~0ULL >> shift;
+            bus_.write64(base_addr, (cur & ~mask) | (gpr_[rt].ud[0] >> shift));
+            break;
+        }
+
+        case 0x2D: { // SDR (store doubleword right, little-endian)
+            u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm));
+            u32 base_addr = addr & ~7u;
+            u64 cur = bus_.read64(base_addr);
+            u32 shift = (addr & 7u) * 8u;
+            u64 mask = ~0ULL << shift;
+            bus_.write64(base_addr, (cur & ~mask) | (gpr_[rt].ud[0] << shift));
+            break;
+        }
+
+        case 0x2E: { // SWR (store word right, little-endian)
+            u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm));
+            u32 base_addr = addr & ~3u;
+            u32 cur = bus_.read32(base_addr);
+            u32 shift = (addr & 3u) * 8u;
+            u32 mask = 0xFFFFFFFFu << shift;
+            bus_.write32(base_addr, (cur & ~mask) | (gpr_[rt].uw[0] << shift));
+            break;
+        }
+
         case 0x2F: // CACHE (no-op in interpreter)
+        case 0x33: // PREF (cache prefetch hint, no-op)
             break;
 
         case 0x31: { // LWC1 (load 32-bit float into COP1 FPR)
+            u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm));
+            fpr_[rt] = bits_to_float(bus_.read32(addr));
+            break;
+        }
+
+        case 0x35: { // LDC1
             u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm));
             fpr_[rt] = bits_to_float(bus_.read32(addr));
             break;
@@ -349,6 +434,12 @@ u32 EmotionEngine::step() {
             break;
         }
 
+        case 0x3D: { // SDC1
+            u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm));
+            bus_.write32(addr, float_to_bits(fpr_[rt]));
+            break;
+        }
+
         case 0x3E: { // SQC2 (store 128-bit VU0 VF[rt] to EE RAM/Scratchpad)
             u32 addr = static_cast<u32>(gpr_[rs].uw[0] + static_cast<s32>(simm)) & ~15u;
             bus_.write128(addr, vu0_.get_vf_u128(static_cast<int>(rt)));
@@ -362,9 +453,11 @@ u32 EmotionEngine::step() {
         }
 
         default: {
-            char buf[96];
-            std::snprintf(buf, sizeof(buf), "EE opcode no implementado 0x%02X en PC=0x%08X", op, pc_cur);
-            log_msg(buf);
+            if ((instructions_executed_ & 0x3FFFu) == 0) {
+                char buf[96];
+                std::snprintf(buf, sizeof(buf), "EE opcode no implementado 0x%02X en PC=0x%08X", op, pc_cur);
+                log_msg(buf);
+            }
             break;
         }
     }
@@ -607,6 +700,10 @@ void EmotionEngine::execute_cop0(u32 instr, u32 /*pc_cur*/, u32& next_pc) {
             if (funct == 0x18) { // ERET
                 next_pc = cop0_[14]; // EPC
                 cop0_[12] &= ~2u;    // Clear EXL
+            } else if (funct == 0x38) { // EI
+                cop0_[12] |= (1u << 16);
+            } else if (funct == 0x39) { // DI
+                cop0_[12] &= ~(1u << 16);
             }
             break;
         }
@@ -861,8 +958,12 @@ void EmotionEngine::handle_syscall() {
     if (num < 0) num = -num;
 
     switch (num) {
+        case 0x01: // ResetEE
+            gpr_[2].ud[0] = 0;
+            break;
+
         case 0x02: // SetGsCrt(interlace, mode, field)
-            log_msg("BIOS HLE: SetGsCrt() -> 640x448 NTSC configurado");
+            log_msg("BIOS HLE: SetGsCrt() -> 640x448 NTSC");
             gpr_[2].ud[0] = 0;
             break;
 
@@ -874,16 +975,63 @@ void EmotionEngine::handle_syscall() {
             break;
         }
 
-        case 0x70: // GsGetIMR
-            gpr_[2].ud[0] = 0;
-            break;
-
-        case 0x71: // GsPutIMR
-            gpr_[2].ud[0] = 0;
-            break;
-
-        case 0x77: // SifSetDma (stub returning non-zero transfer id)
+        case 0x10: // AddIntcHandler
+        case 0x12: // AddDmacHandler
             gpr_[2].ud[0] = 1;
+            break;
+
+        case 0x14: // EnableIntc
+        case 0x16: // EnableDmac
+        case 0x29: // ChangeThreadPriority
+        case 0x2C: // RotateThreadReadyQueue
+        case 0x64: // FlushCache
+        case 0x70: // GsGetIMR
+        case 0x71: // GsPutIMR
+        case 0x74: // SetVSyncFlag
+            gpr_[2].ud[0] = 0;
+            break;
+
+        case 0x20: // CreateThread
+        case 0x22: // StartThread
+        case 0x2F: // GetThreadId
+        case 0x40: // CreateSema
+        case 0x42: // SignalSema
+        case 0x44: // WaitSema
+            gpr_[2].ud[0] = 1;
+            break;
+
+        case 0x30: // GetMemorySize -> 32 MB
+            gpr_[2].ud[0] = EE_RAM_SIZE;
+            break;
+
+        case 0x3C: { // SetupThread(gp, stack, stack_size, args, root_func) -> returns initial $sp in $v0
+            u32 stack      = gpr_[5].uw[0]; // $a1
+            u32 stack_size = gpr_[6].uw[0]; // $a2
+            u32 top = (stack == 0xFFFFFFFFu || stack == 0u)
+                ? (0x01FF0000u)
+                : (stack + stack_size);
+            gpr_[2].ud[0] = sign_ext32(top & ~15u);
+            break;
+        }
+
+        case 0x3D: { // SetupHeap(heap_start, heap_size) -> returns heap end
+            u32 heap_start = gpr_[4].uw[0];
+            u32 heap_size  = gpr_[5].uw[0];
+            gpr_[2].ud[0] = sign_ext32(heap_start + heap_size);
+            break;
+        }
+
+        case 0x6B: // SifStopDma
+        case 0x77: // SifSetDma
+            gpr_[2].ud[0] = 1;
+            break;
+
+        case 0x78: // SifGetReg ($a0 = reg) -> return SIF ready flags (0x60000) so SifInitRpc doesn't hang
+            gpr_[2].ud[0] = 0x00060000u;
+            break;
+
+        case 0x79: // SifSetReg
+            gpr_[2].ud[0] = 0;
             break;
 
         case 0xFE: // Educational HLE VSync Wait (clean 60 FPS frame boundary)

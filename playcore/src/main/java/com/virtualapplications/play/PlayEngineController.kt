@@ -16,7 +16,8 @@ data class PlayPerfConfig(
     val bilinearFilter: Boolean = false,
     val widescreen: Boolean = false,
     val limitFramerate: Boolean = true,
-    val audioEnabled: Boolean = true
+    val audioEnabled: Boolean = true,
+    val ramReads: Boolean = true
 )
 
 data class PlayStatsSnapshot(
@@ -96,6 +97,7 @@ object PlayEngineController {
             SettingsManager.setPreferenceBoolean("renderer.widescreen", cfg.widescreen)
             SettingsManager.setPreferenceBoolean("ps2.limitframerate", cfg.limitFramerate)
             SettingsManager.setPreferenceBoolean("audio.enableoutput", cfg.audioEnabled)
+            SettingsManager.setPreferenceBoolean("renderer.ramreads.enabled", cfg.ramReads)
             SettingsManager.setPreferenceInteger("renderer.presentationmode", 1) // Fit
             SettingsManager.save()
             NativeInterop.notifyPreferencesChanged()

@@ -92,6 +92,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         installCrashLogger()
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        runCatching { if ((getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager).isSustainedPerformanceModeSupported) window.setSustainedPerformanceMode(true) }
         showPreviousCrashIfAny()
         PlayEngineController.ensureInitialized(this)
         NativeEmulator.nativeInit()
@@ -1328,6 +1330,30 @@ private fun SocOptimizationDialog(
                         Switch(
                             checked = playPerf.widescreen,
                             onCheckedChange = { onPlayPerfChange(playPerf.copy(widescreen = it)) }
+                        )
+                    }
+                    Text("Filtro de texturas:", color = Color.White, fontSize = 11.5.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !playPerf.bilinearFilter,
+                            onClick = { onPlayPerfChange(playPerf.copy(bilinearFilter = false)) },
+                            label = { Text("Nativo PS2", fontSize = 11.sp) }
+                        )
+                        FilterChip(
+                            selected = playPerf.bilinearFilter,
+                            onClick = { onPlayPerfChange(playPerf.copy(bilinearFilter = true)) },
+                            label = { Text("Suave (bilineal)", fontSize = 11.sp) }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Lecturas RAM del GS (efectos/texturas dinámicas)", color = Color.White, fontSize = 11.5.sp)
+                        Switch(
+                            checked = playPerf.ramReads,
+                            onCheckedChange = { onPlayPerfChange(playPerf.copy(ramReads = it)) }
                         )
                     }
                     Row(

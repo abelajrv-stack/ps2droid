@@ -66,9 +66,9 @@ enum class SocTier(
         eeCycleBudget = 160_000,
         frameSkip = 0,
         recommendedFilter = VideoFilterMode.PS2_CRT,
-        playResFactor = 2,
+        playResFactor = 1,
         playVulkanRecommended = false,
-        tuningNotes = "4 hilos GS + CRT PS2 + Play! hasta 2x HD en Mali-G610/G615 (Vulkan opcional)."
+        tuningNotes = "4 hilos GS + CRT PS2 + Play! 1x nativo (texturas exactas); 2x opcional en Mali-G610/G615."
     ),
     EXYNOS_1300_MALI(
         displayName = "Samsung Exynos 1330 / 1380",
@@ -92,9 +92,9 @@ enum class SocTier(
         eeCycleBudget = 180_000,
         frameSkip = 0,
         recommendedFilter = VideoFilterMode.PS2_CRT,
-        playResFactor = 2,
+        playResFactor = 1,
         playVulkanRecommended = false,
-        tuningNotes = "Máximo rendimiento: 4 hilos GS + Play! 2x HD (GLES3 / Vulkan RDNA)."
+        tuningNotes = "Máximo rendimiento: 4 hilos GS + Play! 1x nativo; 2x/Vulkan opcional (RDNA)."
     ),
     SNAPDRAGON_6XX(
         displayName = "Qualcomm Snapdragon 660 / 680 / 685 / 695",
@@ -118,9 +118,9 @@ enum class SocTier(
         eeCycleBudget = 180_000,
         frameSkip = 0,
         recommendedFilter = VideoFilterMode.PS2_CRT,
-        playResFactor = 2,
+        playResFactor = 1,
         playVulkanRecommended = false,
-        tuningNotes = "4 hilos GS + Play! 2x HD en Adreno 7xx/8xx (GLES3 o Vulkan)."
+        tuningNotes = "4 hilos GS + Play! 1x nativo; 2x/Vulkan opcional en Adreno 7xx/8xx."
     ),
     GENERIC_ARM64(
         displayName = "ARM64 Genérico Optimizado",
@@ -143,7 +143,8 @@ enum class SocTier(
     ): PlayPerfConfig = PlayPerfConfig(
         useVulkan = vulkanSupported && playVulkanRecommended,
         resFactor = playResFactor,
-        bilinearFilter = recommendedFilter != VideoFilterMode.SHARP_NEAREST,
+        bilinearFilter = false, // muestreo nativo PS2: evita texturas borrosas/artefactos
+        ramReads = true,
         widescreen = widescreen,
         limitFramerate = true,
         audioEnabled = audioEnabled

@@ -355,7 +355,7 @@ Java_com_ps2droid_emu_NativeEmulator_nativeGetDebugSummary(JNIEnv* env, jobject)
     std::snprintf(
         hdr, sizeof(hdr),
         "TITLE=%s\nSTATE=%s\nPC=0x%08X\nINSTR=0x%08X\nDISASM=%s\nFRAMES=%llu\n"
-        "EE_OPS=%llu\nVU0_OPS=%llu\nIOP_OPS=%llu\nVIF1=%llu\nDMAC=%llu\nGIF=%llu\nGS_PRIM=%llu\nSPU2=%d\n"
+        "EE_OPS=%llu\nVU0_OPS=%llu\nVU1_OPS=%llu\nIOP_OPS=%llu\nVIF1=%llu\nDMAC=%llu\nGIF=%llu\nGS_PRIM=%llu\nSPU2=%d\n"
         "FRAME_US=%u\nNEON=%s\nGS_THREADS=%d\nSOC_PROFILE=%s\n"
         "REGS=v0:%08X a0:%08X s1:%04X s2:%04X s5:%04X s6:%04X sp:%08X ra:%08X\n",
         s.loaded_title.c_str(),
@@ -366,6 +366,7 @@ Java_com_ps2droid_emu_NativeEmulator_nativeGetDebugSummary(JNIEnv* env, jobject)
         static_cast<unsigned long long>(s.frame_count),
         static_cast<unsigned long long>(s.instructions_executed),
         static_cast<unsigned long long>(s.vu0_ops),
+        static_cast<unsigned long long>(s.vu1_ops),
         static_cast<unsigned long long>(s.iop_ops),
         static_cast<unsigned long long>(s.vif1_cmds),
         static_cast<unsigned long long>(s.dma_transfers),

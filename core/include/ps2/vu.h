@@ -47,6 +47,15 @@ public:
     // Execute a COP2 / VU0 macro-mode instruction (32-bit encoded opcode 0x12).
     void execute_macro(u32 instr);
 
+    // VU1 Micro-Mode (64-bit VLIW upper+lower instruction pairs in code_mem_)
+    void write_code_word(u32 byte_offset, u32 word);
+    u64 read_code_dword(u32 pc_idx) const;
+    bool has_microprogram_at(u32 pc_idx) const;
+    void execute_micro(u32 start_pc_idx, u32 max_steps = 4096);
+    void resume_micro(u32 max_steps = 4096);
+    void set_micro_itop(u16 itop, u16 base = 0) { itop_ = itop; base_qw_ = base; }
+    u32 micro_pc() const { return micro_pc_; }
+
     // Register accessors
     VectorFloat vf(int idx) const { return vf_[idx & 31]; }
     void set_vf(int idx, const VectorFloat& v);
@@ -62,6 +71,7 @@ public:
     u32 clip_flags() const { return clip_flags_; }
 
     // VU data memory access (used by VIF1 UNPACK & XGKICK)
+    std::size_t code_mem_size() const { return code_mem_.size(); }
     std::size_t data_mem_size() const { return data_mem_.size(); }
     void write_data_qword(u32 qw_addr, const u128& q);
     u128 read_data_qword(u32 qw_addr) const;
@@ -70,6 +80,7 @@ public:
     void xgkick(u32 qw_addr);
 
     u64 macro_ops_executed() const { return macro_ops_executed_; }
+    u64 micro_ops_executed() const { return micro_ops_executed_; }
     u64 xgkicks_executed() const { return xgkicks_executed_; }
 
     struct VuState {
@@ -94,6 +105,8 @@ private:
     void enforce_vf0();
     void apply_dest_mask(int fd, u8 dest_mask, const VectorFloat& res);
     void apply_acc_mask(u8 dest_mask, const VectorFloat& res);
+    void execute_upper(u32 instr);
+    void execute_lower(u32 instr, u32 cur_pc, bool& branch_pending, u32& branch_target);
 
     int id_ = 0;
     GraphicsInterface* gif_ = nullptr;
@@ -105,11 +118,15 @@ private:
     float i_ = 0.0f;
     u32 clip_flags_ = 0;
     u32 mac_flags_ = 0;
+    u32 micro_pc_ = 0;
+    u16 itop_ = 0;
+    u16 base_qw_ = 0;
 
     std::vector<u8> code_mem_;
     std::vector<u8> data_mem_;
 
     u64 macro_ops_executed_ = 0;
+    u64 micro_ops_executed_ = 0;
     u64 xgkicks_executed_ = 0;
 };
 

@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "PS2Droid"
-include(":app")
+include(":app", ":playcore")

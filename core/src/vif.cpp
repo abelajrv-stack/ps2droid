@@ -11,6 +11,7 @@ void VectorInterface::reset() {
     state_ = State::Idle;
     remaining_words_ = 0;
     unpack_addr_ = 0;
+    mpg_byte_offset_ = 0;
     word_accum_idx_ = 0;
     word_accum_.fill(0);
     cycle_reg_ = 0x0101u;
@@ -47,6 +48,16 @@ void VectorInterface::write_qword(const u128& q) {
 void VectorInterface::write_word(u32 word) {
     if (state_ == State::Idle) {
         handle_vifcode(word);
+        return;
+    }
+
+    if (state_ == State::MicroProgram) {
+        vu1_.write_code_word(mpg_byte_offset_, word);
+        mpg_byte_offset_ = (mpg_byte_offset_ + 4u) % static_cast<u32>(vu1_.code_mem_size());
+        if (remaining_words_ > 0) --remaining_words_;
+        if (remaining_words_ == 0) {
+            state_ = State::Idle;
+        }
         return;
     }
 
@@ -104,14 +115,36 @@ void VectorInterface::handle_vifcode(u32 code) {
             break;
         case 0x03: // BASE
             base_reg_ = imm & 0x3FFu;
+            vu1_.set_micro_itop(static_cast<u16>(itop_reg_), static_cast<u16>(base_reg_));
             break;
         case 0x04: // ITOP
             itop_reg_ = imm & 0x3FFu;
+            vu1_.set_micro_itop(static_cast<u16>(itop_reg_), static_cast<u16>(base_reg_));
             break;
-        case 0x14: // MSCAL (trigger VU1 XGKICK at base_reg_ in educational HLE mode)
+        case 0x14: // MSCAL
+            vu1_.set_micro_itop(static_cast<u16>(itop_reg_), static_cast<u16>(base_reg_));
+            if (vu1_.has_microprogram_at(imm)) {
+                vu1_.execute_micro(imm);
+            } else {
+                vu1_.xgkick(base_reg_);
+            }
+            break;
         case 0x17: // MSCNT
-            vu1_.xgkick(base_reg_);
+            vu1_.set_micro_itop(static_cast<u16>(itop_reg_), static_cast<u16>(base_reg_));
+            if (vu1_.has_microprogram_at(vu1_.micro_pc())) {
+                vu1_.resume_micro();
+            } else {
+                vu1_.xgkick(base_reg_);
+            }
             break;
+        case 0x4A: { // MPG (Upload 64-bit VU1 microinstructions to code memory)
+            u32 count = (num == 0) ? 256u : static_cast<u32>(num);
+            mpg_byte_offset_ = (static_cast<u32>(imm) * 8u) % static_cast<u32>(vu1_.code_mem_size());
+            remaining_words_ = count * 2u;
+            word_accum_idx_ = 0;
+            state_ = State::MicroProgram;
+            break;
+        }
         case 0x50: // DIRECT (PATH2 -> GIF)
         case 0x51: { // DIRECTHL
             u32 qwc = (imm == 0) ? 65536u : static_cast<u32>(imm);

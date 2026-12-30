@@ -13,8 +13,8 @@ android {
         applicationId = "com.ps2droid.emu"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "2.0.0"
 
         externalNativeBuild {
             cmake {
@@ -85,6 +85,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":playcore"))
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
     implementation("androidx.core:core-ktx:1.13.1")

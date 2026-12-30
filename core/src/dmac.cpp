@@ -3,14 +3,16 @@
 
 namespace ps2 {
 
-DMAController::DMAController(Bus& bus, GraphicsInterface& gif, VectorInterface& vif1)
-    : bus_(bus), gif_(gif), vif1_(vif1) {
+DMAController::DMAController(Bus& bus, GraphicsInterface& gif, VectorInterface& vif1, SIF& sif)
+    : bus_(bus), gif_(gif), vif1_(vif1), sif_(sif) {
     reset();
 }
 
 void DMAController::reset() {
     vif1_ch_ = Channel{};
     gif_ch_  = Channel{};
+    sif0_ch_ = Channel{};
+    sif1_ch_ = Channel{};
     d_ctrl_ = 0;
     d_stat_ = 0;
     d_pcr_  = 0;
@@ -24,6 +26,8 @@ u32 DMAController::read_reg(u32 addr) const {
     const Channel* ch = nullptr;
     if ((addr & 0xFFFFFF00u) == 0x10009000u) ch = &vif1_ch_;
     else if ((addr & 0xFFFFFF00u) == 0x1000A000u) ch = &gif_ch_;
+    else if ((addr & 0xFFFFFF00u) == 0x1000C000u) ch = &sif0_ch_;
+    else if ((addr & 0xFFFFFF00u) == 0x1000C400u) ch = &sif1_ch_;
 
     if (ch) {
         switch (addr & 0xFFu) {
@@ -51,17 +55,25 @@ u32 DMAController::read_reg(u32 addr) const {
 
 void DMAController::write_reg(u32 addr, u32 value) {
     Channel* ch = nullptr;
-    bool to_vif1 = false;
+    Target target = Target::Gif;
     u32 stat_bit = 2;
 
     if ((addr & 0xFFFFFF00u) == 0x10009000u) {
         ch = &vif1_ch_;
-        to_vif1 = true;
+        target = Target::Vif1;
         stat_bit = 1;
     } else if ((addr & 0xFFFFFF00u) == 0x1000A000u) {
         ch = &gif_ch_;
-        to_vif1 = false;
+        target = Target::Gif;
         stat_bit = 2;
+    } else if ((addr & 0xFFFFFF00u) == 0x1000C000u) {
+        ch = &sif0_ch_;
+        target = Target::Sif0;
+        stat_bit = 5;
+    } else if ((addr & 0xFFFFFF00u) == 0x1000C400u) {
+        ch = &sif1_ch_;
+        target = Target::Sif1;
+        stat_bit = 6;
     }
 
     if (ch) {
@@ -69,7 +81,7 @@ void DMAController::write_reg(u32 addr, u32 value) {
             case 0x00:
                 ch->chcr = value;
                 if (value & (1u << 8)) {
-                    run_channel(*ch, to_vif1, stat_bit);
+                    run_channel(*ch, target, stat_bit);
                 }
                 break;
             case 0x10: ch->madr = value; break;
@@ -97,28 +109,53 @@ void DMAController::write_reg(u32 addr, u32 value) {
     }
 }
 
-void DMAController::transfer_normal(u32 addr, u32 qwc, bool to_vif1) {
+void DMAController::transfer_normal(u32 addr, u32 qwc, Target target) {
     bool is_spr = (addr & 0x80000000u) != 0;
     u32 phys = is_spr ? (EE_SCRATCHPAD_BASE | (addr & 0x3FF0u)) : (addr & 0x01FFFFF0u);
 
     for (u32 i = 0; i < qwc; ++i) {
-        u128 q = bus_.read128(phys);
-        if (to_vif1) {
-            vif1_.write_qword(q);
+        if (target == Target::Sif0) {
+            bus_.write128(phys, sif_.pop_sif0_qword());
         } else {
-            gif_.write_qword(q);
+            u128 q = bus_.read128(phys);
+            if (target == Target::Vif1) {
+                vif1_.write_qword(q);
+            } else if (target == Target::Gif) {
+                gif_.write_qword(q);
+            } else {
+                sif_.push_sif1_qword(q);
+            }
         }
         phys += 16;
     }
 }
 
-void DMAController::run_channel(Channel& ch, bool to_vif1, u32 stat_bit) {
+void DMAController::run_channel(Channel& ch, Target target, u32 stat_bit) {
     u32 mode = (ch.chcr >> 2) & 0x3u;
     bool tte = ((ch.chcr >> 6) & 1u) != 0;
 
-    if (mode == 0) {
-        transfer_normal(ch.madr, ch.qwc, to_vif1);
-        ch.madr += ch.qwc * 16;
+    if (target == Target::Sif0 && mode == 1) {
+        // SIF0 Chain Receive (IOP -> EE): read IOP SIFtag header quadword from FIFO when available
+        constexpr int MAX_CHAIN_TAGS = 4096;
+        bool end = false;
+        for (int iter = 0; !end && sif_.has_sif0() && iter < MAX_CHAIN_TAGS; ++iter) {
+            u128 tag = sif_.pop_sif0_qword();
+            u32 qwc = static_cast<u32>(tag.lo & 0xFFFFu);
+            u32 id  = static_cast<u32>((tag.lo >> 28) & 0x7u);
+            u32 dst = static_cast<u32>((tag.lo >> 32) & 0xFFFFFFF0u);
+            if (dst == 0) dst = ch.madr;
+            transfer_normal(dst, qwc, Target::Sif0);
+            ch.madr = dst + qwc * 16u;
+            if (id == 0 || id == 7) end = true;
+        }
+        ch.qwc = 0;
+    } else if (mode == 0) {
+        u32 count = ch.qwc;
+        if (target == Target::Sif0 && count == 0 && sif_.has_sif0()) {
+            count = static_cast<u32>(sif_.sif0_size());
+        }
+        transfer_normal(ch.madr, count, target);
+        ch.madr += count * 16;
         ch.qwc = 0;
     } else if (mode == 1) {
         constexpr int MAX_CHAIN_TAGS = 4096;
@@ -135,35 +172,37 @@ void DMAController::run_channel(Channel& ch, bool to_vif1, u32 stat_bit) {
             u32 next_addr = static_cast<u32>((tag.lo >> 32) & 0xFFFFFFF0u);
 
             if (tte) {
-                if (to_vif1) {
+                if (target == Target::Vif1) {
                     vif1_.write_word(tag.word(2));
                     vif1_.write_word(tag.word(3));
-                } else {
+                } else if (target == Target::Gif) {
                     gif_.write_qword(u128(tag.hi, 0));
+                } else if (target == Target::Sif1) {
+                    sif_.push_sif1_qword(u128(tag.hi, 0));
                 }
             }
 
             switch (id) {
                 case 0: // REFE
-                    transfer_normal(next_addr, qwc, to_vif1);
+                    transfer_normal(next_addr, qwc, target);
                     ch.tadr += 16;
                     end = true;
                     break;
                 case 1: // CNT
-                    transfer_normal(ch.tadr + 16, qwc, to_vif1);
+                    transfer_normal(ch.tadr + 16, qwc, target);
                     ch.tadr += (qwc + 1) * 16;
                     break;
                 case 2: // NEXT
-                    transfer_normal(ch.tadr + 16, qwc, to_vif1);
+                    transfer_normal(ch.tadr + 16, qwc, target);
                     ch.tadr = next_addr;
                     break;
                 case 3: // REF
                 case 4: // REFS
-                    transfer_normal(next_addr, qwc, to_vif1);
+                    transfer_normal(next_addr, qwc, target);
                     ch.tadr += 16;
                     break;
                 case 7: // END
-                    transfer_normal(ch.tadr + 16, qwc, to_vif1);
+                    transfer_normal(ch.tadr + 16, qwc, target);
                     ch.tadr += (qwc + 1) * 16;
                     end = true;
                     break;

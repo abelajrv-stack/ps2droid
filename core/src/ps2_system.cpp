@@ -103,7 +103,7 @@ PS2System::PS2System()
       spu2_(),
       iop_(sif_, spu2_),
       bus_(gs_, gif_),
-      dmac_(bus_, gif_, vif1_),
+      dmac_(bus_, gif_, vif1_, sif_),
       ee_(bus_, vu0_) {
     bus_.attach_dmac(&dmac_);
     bus_.attach_vif1(&vif1_);
@@ -380,6 +380,7 @@ DebugSnapshot PS2System::get_debug_snapshot() const {
     }
     snap.instructions_executed = ee_.instructions_executed();
     snap.vu0_ops = vu0_.macro_ops_executed();
+    snap.vu1_ops = vu1_.micro_ops_executed();
     snap.iop_ops = iop_.instructions_executed();
     snap.vif1_cmds = vif1_.commands_processed();
     snap.dma_transfers = dmac_.transfers_completed();

@@ -1,6 +1,9 @@
 package com.ps2droid.emu
 
+import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
+import com.virtualapplications.play.PlayPerfConfig
 
 enum class SocTier(
     val displayName: String,
@@ -11,6 +14,8 @@ enum class SocTier(
     val eeCycleBudget: Int,
     val frameSkip: Int,
     val recommendedFilter: VideoFilterMode,
+    val playResFactor: Int,
+    val playVulkanRecommended: Boolean,
     val tuningNotes: String
 ) {
     HELIO_G81_PLUS(
@@ -22,7 +27,9 @@ enum class SocTier(
         eeCycleBudget = 80_000,
         frameSkip = 0,
         recommendedFilter = VideoFilterMode.BILINEAR,
-        tuningNotes = "NEON 4px + afinación a 2 núcleos A75 (1 hilo GS para evitar saturar A55)."
+        playResFactor = 1,
+        playVulkanRecommended = false,
+        tuningNotes = "NEON + afinación 2× A75 + Play! 1x OpenGL ES 3.0 estable en Mali-G52."
     ),
     HELIO_G96_G99_PLUS(
         displayName = "MediaTek Helio G96 / G99 / G100 / G200",
@@ -33,7 +40,9 @@ enum class SocTier(
         eeCycleBudget = 110_000,
         frameSkip = 0,
         recommendedFilter = VideoFilterMode.BILINEAR,
-        tuningNotes = "NEON + 2 hilos GS en paralelo y GLES 3.0 Bilineal optimizado para Mali-G57."
+        playResFactor = 1,
+        playVulkanRecommended = false,
+        tuningNotes = "NEON 2T + Play! 1x OpenGL ES 3.0 con filtrado bilineal en Mali-G57."
     ),
     DIMENSITY_7020_PVR(
         displayName = "MediaTek Dimensity 7020 / 7025",
@@ -44,7 +53,9 @@ enum class SocTier(
         eeCycleBudget = 120_000,
         frameSkip = 0,
         recommendedFilter = VideoFilterMode.BILINEAR,
-        tuningNotes = "Perfil estable GLES 3.0 para GPU PowerVR/IMG + 2 hilos GS + NEON."
+        playResFactor = 1,
+        playVulkanRecommended = false,
+        tuningNotes = "OpenGL ES 3.0 nativo estable para GPU IMG PowerVR/BXM + 2 hilos GS."
     ),
     DIMENSITY_7000_PLUS(
         displayName = "MediaTek Dimensity 7050 / 7200 / 7300+ / 8xxx / 9xxx",
@@ -55,7 +66,9 @@ enum class SocTier(
         eeCycleBudget = 160_000,
         frameSkip = 0,
         recommendedFilter = VideoFilterMode.PS2_CRT,
-        tuningNotes = "Rasterizador GS 4 hilos + NEON + shader CRT PS2 acelerado en Mali-G610/G615."
+        playResFactor = 2,
+        playVulkanRecommended = false,
+        tuningNotes = "4 hilos GS + CRT PS2 + Play! hasta 2x HD en Mali-G610/G615 (Vulkan opcional)."
     ),
     EXYNOS_1300_MALI(
         displayName = "Samsung Exynos 1330 / 1380",
@@ -66,7 +79,9 @@ enum class SocTier(
         eeCycleBudget = 130_000,
         frameSkip = 0,
         recommendedFilter = VideoFilterMode.BILINEAR,
-        tuningNotes = "Afinado a núcleos Cortex-A78 + 2 hilos GS + NEON + GLES 3.0 para Mali-G68."
+        playResFactor = 1,
+        playVulkanRecommended = false,
+        tuningNotes = "Cortex-A78 big-core + Play! 1x GLES 3.0 optimizado para Mali-G68."
     ),
     EXYNOS_1480_XCLIPSE(
         displayName = "Samsung Exynos 1480 / 1580 / 2200 / 2400+",
@@ -77,7 +92,9 @@ enum class SocTier(
         eeCycleBudget = 180_000,
         frameSkip = 0,
         recommendedFilter = VideoFilterMode.PS2_CRT,
-        tuningNotes = "Máximo rendimiento: 4 hilos GS + NEON + filtro CRT GPU en Xclipse AMD RDNA."
+        playResFactor = 2,
+        playVulkanRecommended = false,
+        tuningNotes = "Máximo rendimiento: 4 hilos GS + Play! 2x HD (GLES3 / Vulkan RDNA)."
     ),
     SNAPDRAGON_6XX(
         displayName = "Qualcomm Snapdragon 660 / 680 / 685 / 695",
@@ -88,7 +105,9 @@ enum class SocTier(
         eeCycleBudget = 120_000,
         frameSkip = 0,
         recommendedFilter = VideoFilterMode.BILINEAR,
-        tuningNotes = "NEON + 2 hilos GS + transferencia directa GLES 3.0 optimizada para Adreno 6xx."
+        playResFactor = 1,
+        playVulkanRecommended = false,
+        tuningNotes = "NEON + 2 hilos GS + Play! 1x GLES 3.0 para Adreno 610/619."
     ),
     SNAPDRAGON_6_GEN1_PLUS(
         displayName = "Qualcomm Snapdragon 6 Gen 1/3/4 · Serie 7 & 8",
@@ -99,7 +118,9 @@ enum class SocTier(
         eeCycleBudget = 180_000,
         frameSkip = 0,
         recommendedFilter = VideoFilterMode.PS2_CRT,
-        tuningNotes = "4 hilos GS + NEON + Big-core pinning + shader CRT 448i en Adreno 7xx/8xx."
+        playResFactor = 2,
+        playVulkanRecommended = false,
+        tuningNotes = "4 hilos GS + Play! 2x HD en Adreno 7xx/8xx (GLES3 o Vulkan)."
     ),
     GENERIC_ARM64(
         displayName = "ARM64 Genérico Optimizado",
@@ -110,9 +131,27 @@ enum class SocTier(
         eeCycleBudget = 100_000,
         frameSkip = 0,
         recommendedFilter = VideoFilterMode.BILINEAR,
-        tuningNotes = "Perfil balanceado universal ARMv8-A con NEON y GLES 3.0."
+        playResFactor = 1,
+        playVulkanRecommended = false,
+        tuningNotes = "Perfil balanceado universal ARMv8-A con NEON y OpenGL ES 3.0."
+    );
+
+    fun toPlayPerfConfig(
+        vulkanSupported: Boolean,
+        audioEnabled: Boolean = true,
+        widescreen: Boolean = false
+    ): PlayPerfConfig = PlayPerfConfig(
+        useVulkan = vulkanSupported && playVulkanRecommended,
+        resFactor = playResFactor,
+        bilinearFilter = recommendedFilter != VideoFilterMode.SHARP_NEAREST,
+        widescreen = widescreen,
+        limitFramerate = true,
+        audioEnabled = audioEnabled
     )
 }
+
+fun supportsVulkanHardware(context: Context): Boolean =
+    context.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL)
 
 data class DetectedHardware(
     val socRaw: String,

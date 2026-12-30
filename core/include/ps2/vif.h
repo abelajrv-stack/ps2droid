@@ -28,7 +28,8 @@ private:
     enum class State {
         Idle,
         DirectData,
-        UnpackV4_32
+        UnpackV4_32,
+        MicroProgram
     };
 
     void handle_vifcode(u32 code);
@@ -39,6 +40,7 @@ private:
     State state_ = State::Idle;
     u32 remaining_words_ = 0;
     u32 unpack_addr_ = 0;
+    u32 mpg_byte_offset_ = 0;
     u32 word_accum_idx_ = 0;
     std::array<u32, 4> word_accum_{};
 

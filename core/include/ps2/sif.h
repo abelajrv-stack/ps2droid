@@ -2,10 +2,11 @@
 
 #include "ps2/types.h"
 #include <cstring>
+#include <deque>
 
 namespace ps2 {
 
-// Subsystem Interface (SIF): shared EE <-> IOP communication registers.
+// Subsystem Interface (SIF): shared EE <-> IOP communication registers & SIF0/SIF1 FIFOs.
 // EE side:  0x1000F200..0x1000F250
 // IOP side: 0x1D000000..0x1D000050
 class SIF {
@@ -17,6 +18,8 @@ public:
         smflag_ = 0x00020000u; // IOP SIF initialized ready bit (allows homebrew SIF init loops to pass)
         ctrl_   = 0xF0000002u;
         bd6_    = 0;
+        sif0_fifo_.clear();
+        sif1_fifo_.clear();
     }
 
     u32 read_ee(u32 offset) const {
@@ -57,6 +60,27 @@ public:
         }
     }
 
+    // SIF0 (IOP -> EE DMAC ch5) & SIF1 (EE DMAC ch6 -> IOP) quadword FIFOs
+    void push_sif0_qword(const u128& q) { sif0_fifo_.push_back(q); }
+    bool has_sif0() const { return !sif0_fifo_.empty(); }
+    std::size_t sif0_size() const { return sif0_fifo_.size(); }
+    u128 pop_sif0_qword() {
+        if (sif0_fifo_.empty()) return u128(0, 0);
+        u128 q = sif0_fifo_.front();
+        sif0_fifo_.pop_front();
+        return q;
+    }
+
+    void push_sif1_qword(const u128& q) { sif1_fifo_.push_back(q); }
+    bool has_sif1() const { return !sif1_fifo_.empty(); }
+    std::size_t sif1_size() const { return sif1_fifo_.size(); }
+    u128 pop_sif1_qword() {
+        if (sif1_fifo_.empty()) return u128(0, 0);
+        u128 q = sif1_fifo_.front();
+        sif1_fifo_.pop_front();
+        return q;
+    }
+
     struct State {
         u32 mscom, smcom, msflag, smflag, ctrl, bd6;
     };
@@ -73,6 +97,9 @@ private:
     u32 smflag_ = 0x00020000u;
     u32 ctrl_   = 0xF0000002u;
     u32 bd6_    = 0;
+
+    std::deque<u128> sif0_fifo_;
+    std::deque<u128> sif1_fifo_;
 };
 
 } // namespace ps2

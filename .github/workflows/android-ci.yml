@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: Build and run C++20 PS2 core tests
@@ -28,6 +30,8 @@ jobs:
     needs: core-tests
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -54,7 +58,7 @@ jobs:
         run: |
           gradle assembleRelease --no-daemon
           TAG="${GITHUB_REF#refs/tags/}"
-          if [[ "$GITHUB_REF" != refs/tags/* ]]; then TAG="v1.1.0"; fi
+          if [[ "$GITHUB_REF" != refs/tags/* ]]; then TAG="v2.0.0"; fi
           cp app/build/outputs/apk/release/app-release.apk "PS2Droid-${TAG}-release.apk"
           "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose "PS2Droid-${TAG}-release.apk"
       - name: Upload Release APK artifact
@@ -71,5 +75,5 @@ jobs:
           APK="PS2Droid-${TAG}-release.apk"
           gh release delete "$TAG" --yes 2>/dev/null || true
           gh release create "$TAG" "$APK" \
-            --title "PS2Droid $TAG Release (Icono 3D + Firma Release v1/v2/v3)" \
-            --notes "APK Release firmado (debuggable=false, esquemas v1+v2+v3, categoría game, cero permisos invasivos) con icono adaptativo 3D de PS2Droid, optimizado con ARM64 NEON para MediaTek Helio G81+, Dimensity 7000+, Samsung Exynos 1300+ y Qualcomm Snapdragon 6+."
+            --title "PS2Droid $TAG Dual-Core Release (Play! + Edu Core VU1)" \
+            --notes "APK Release Dual-Core firmado (v1+v2+v3): incluye el núcleo Play! (libPlay.so con HLE BIOS, OpenGL ES 3.0 y Vulkan para ISOs comerciales) y PS2Droid Edu Core (C++20 R5900+VU0+VU1 VLIW+SIF0/SIF1 DMAC+AAudio), optimizado para MediaTek Helio G81+, Dimensity 7000+, Exynos 1300+ y Snapdragon 6+."

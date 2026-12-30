@@ -261,6 +261,111 @@ static void test_phase3_3d_cube_determinism() {
               << sys4.get_debug_snapshot().last_frame_us << " us)\n";
 }
 
+void test_vu1_microprogram_and_sif_dma() {
+    PS2System sys;
+
+    // Helper to encode one 64-bit VU1 VLIW pair (upper[63:32], lower[31:0])
+    auto pack_vu = [](u32 upper, u32 lower) -> std::pair<u32, u32> {
+        return {lower, upper};
+    };
+
+    // 1. Test SIF1 (Ch6 @ 0x1000C400) & SIF0 (Ch5 @ 0x1000C000) DMAC transfers
+    sys.bus().write128(0x00020000u, u128(0x1122334455667788ULL, 0x99AABBCCDDEEFF00ULL));
+    sys.bus().write128(0x00020010u, u128(0xCAFEBABE00000001ULL, 0xDEAD123400000002ULL));
+    sys.bus().write32(0x1000C410u, 0x00020000u); // SIF1_MADR
+    sys.bus().write32(0x1000C420u, 2u);          // SIF1_QWC = 2
+    sys.bus().write32(0x1000C400u, 0x00000100u); // SIF1_CHCR Normal + STR
+    assert(sys.sif().sif1_size() == 2);
+    u128 p1 = sys.sif().pop_sif1_qword();
+    u128 p2 = sys.sif().pop_sif1_qword();
+    assert(p1.lo == 0x1122334455667788ULL && p2.hi == 0xDEAD123400000002ULL);
+
+    sys.sif().push_sif0_qword(u128(0xAABBCCDD11223344ULL, 0x0102030405060708ULL));
+    sys.bus().write32(0x1000C010u, 0x00021000u); // SIF0_MADR
+    sys.bus().write32(0x1000C020u, 1u);          // SIF0_QWC = 1
+    sys.bus().write32(0x1000C000u, 0x00000100u); // SIF0_CHCR Normal + STR
+    u128 recv = sys.bus().read128(0x00021000u);
+    assert(recv.lo == 0xAABBCCDD11223344ULL && recv.hi == 0x0102030405060708ULL);
+    assert((sys.bus().read32(0x1000E010u) & ((1u << 5) | (1u << 6))) == ((1u << 5) | (1u << 6)));
+
+    // 2. Test VIF1 UNPACK + MPG (0x4A) + MSCAL (0x14) VU1 VLIW microprogram:
+    // Upper I-bit literal = 2.0f -> VADDx vf2, vf1, vf0 + FADDi? Let's scale vf1.xy by I=2.0 and count loop via IBNE -> XGKICK!
+    const u32 vu_nop_u = 0x000002FFu; // VNOP
+    const u32 vu_nop_l = 0x8000033Cu; // Lower NOP
+    const u32 vu_end_u = 0x400002FFu; // VNOP [E]
+
+    auto lower_iaddiu = [](u8 it, u8 is, u16 imm15) -> u32 {
+        return (0x08u << 25) | ((imm15 & 0x7800u) << 10) | (static_cast<u32>(it) << 16) |
+               (static_cast<u32>(is) << 11) | (imm15 & 0x7FFu);
+    };
+    auto lower_ibne = [](u8 it, u8 is, s32 imm11) -> u32 {
+        return (0x29u << 25) | (static_cast<u32>(it) << 16) | (static_cast<u32>(is) << 11) |
+               (static_cast<u32>(imm11) & 0x7FFu);
+    };
+    auto lower_lq = [](u8 dest, u8 ft, u8 is, s32 imm11) -> u32 {
+        return (static_cast<u32>(dest) << 21) | (static_cast<u32>(ft) << 16) |
+               (static_cast<u32>(is) << 11) | (static_cast<u32>(imm11) & 0x7FFu);
+    };
+    auto lower_sq = [](u8 dest, u8 fs, u8 it, s32 imm11) -> u32 {
+        return (0x01u << 25) | (static_cast<u32>(dest) << 21) | (static_cast<u32>(it) << 16) |
+               (static_cast<u32>(fs) << 11) | (static_cast<u32>(imm11) & 0x7FFu);
+    };
+    auto lower_xgkick = [](u8 is) -> u32 {
+        return (0x40u << 25) | (static_cast<u32>(is) << 11) | (0x1Bu << 6) | 0x3Cu;
+    };
+    auto upper_vmuli = [](u8 dest, u8 fs, u8 fd) -> u32 {
+        return (static_cast<u32>(dest) << 21) | (static_cast<u32>(fs) << 11) | (static_cast<u32>(fd) << 6) | 0x1Eu;
+    };
+
+    // Build VU1 data memory at qword 0: vector (10.0, 20.0, 30.0, 1.0)
+    // And at qword 10..13: valid EOP GIF Sprite packet
+    VectorFloat v_in; v_in.f[0] = 10.f; v_in.f[1] = 20.f; v_in.f[2] = 30.f; v_in.f[3] = 1.f;
+    sys.vif1().write_word(0x6C010000u); // UNPACK V4-32, num=1 -> qw 0
+    sys.vif1().write_qword(v_in.to_u128());
+
+    sys.vu1().write_data_qword(10, u128(1ULL | (1ULL << 15) | (1ULL << 46) | (6ULL << 47) | (3ULL << 60), 0x551ULL));
+    sys.vu1().write_data_qword(11, u128(u64(255u) << 32, 255u | (u64(255u) << 32)));
+    sys.vu1().write_data_qword(12, u128((100u << 4) | (u64(100u << 4) << 32), 0xFFFFFFULL));
+    sys.vu1().write_data_qword(13, u128((120u << 4) | (u64(120u << 4) << 32), 0xFFFFFFULL));
+
+    u32 two_bits = 0x40000000u; // IEEE-754 float 2.0f
+    std::vector<std::pair<u32, u32>> prog = {
+        pack_vu(0x800002FFu, two_bits),                                         // 0: I = 2.0f
+        pack_vu(vu_nop_u, lower_lq(0xF, 1, 0, 0)),                              // 1: LQ vf1, 0(vi0)
+        pack_vu(upper_vmuli(0xF, 1, 2), lower_iaddiu(1, 0, 3)),                 // 2: vf2 = vf1*2; vi1 = 3
+        pack_vu(vu_nop_u, lower_sq(0xF, 2, 0, 1)),                              // 3: SQ vf2, 1(vi0)
+        pack_vu(vu_nop_u, (0x09u << 25) | (1u << 16) | (1u << 11) | 1u),        // 4: ISUBIU vi1, vi1, 1
+        pack_vu(vu_nop_u, lower_ibne(1, 0, -2)),                                // 5: IBNE vi1, vi0, 4
+        pack_vu(vu_nop_u, lower_iaddiu(4, 4, 1)),                               // 6: (delay slot) vi4 += 1
+        pack_vu(vu_nop_u, lower_iaddiu(5, 0, 10)),                              // 7: vi5 = 10
+        pack_vu(vu_end_u, lower_xgkick(5)),                                     // 8: [E] XGKICK vi5
+        pack_vu(vu_nop_u, vu_nop_l),                                            // 9: E delay slot
+    };
+
+    // Upload 10 VU1 instructions (20 words) via VIF1 MPG @ address 0 (0x4A0A0000)
+    sys.vif1().write_word(0x4A000000u | (static_cast<u32>(prog.size()) << 16));
+    for (auto [lo, hi] : prog) {
+        sys.vif1().write_word(lo);
+        sys.vif1().write_word(hi);
+    }
+    assert(sys.vu1().has_microprogram_at(0));
+
+    // Execute via VIF1 MSCAL 0 (0x14000000)
+    sys.vif1().write_word(0x14000000u);
+
+    VectorFloat v_out = VectorFloat::from_u128(sys.vu1().read_data_qword(1));
+    assert(std::fabs(v_out.x() - 20.0f) < 0.01f);
+    assert(std::fabs(v_out.y() - 40.0f) < 0.01f);
+    assert(std::fabs(v_out.z() - 60.0f) < 0.01f);
+    assert(sys.vu1().vi(4) == 3);
+    assert(sys.vu1().micro_ops_executed() == 16); // 0..3(4) + 3*(4..6? 3+3+2=8? 4 + 2*(3) + 3 + 3 = 16!)
+    assert(sys.vu1().xgkicks_executed() == 1);
+    u32 px = sys.framebuffer()[110 * 640 + 110];
+    assert(((px >> 8) & 0xFFu) == 255 && ((px >> 16) & 0xFFu) == 255); // Cyan sprite drawn by VU1 XGKICK!
+
+    std::cout << "[PASS] VU1 64-bit VLIW Microcode (MPG+MSCAL+IBNE+XGKICK) & SIF0/SIF1 DMAC\n";
+}
+
 int main() {
     test_bus_and_kseg_mirroring();
     test_ee_alu_delay_slot_and_mmi();
@@ -269,6 +374,7 @@ int main() {
     test_spu2_and_iop_sif();
     test_iso9660_boot_and_save_states();
     test_phase3_3d_cube_determinism();
+    test_vu1_microprogram_and_sif_dma();
     std::cout << "ALL PS2DROID COMPLETE SUITE TESTS PASSED!\n";
     return 0;
 }

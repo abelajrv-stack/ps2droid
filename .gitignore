@@ -4,6 +4,8 @@
 build/
 app/build/
 app/.cxx/
+playcore/build/
+playcore/.cxx/
 local.properties
 *.apk
 *.aab

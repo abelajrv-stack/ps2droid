@@ -37,6 +37,7 @@ struct DebugSnapshot {
     std::array<u64, 32> gpr_lo{};
     u64 instructions_executed = 0;
     u64 vu0_ops = 0;
+    u64 vu1_ops = 0;
     u64 iop_ops = 0;
     u64 vif1_cmds = 0;
     u64 dma_transfers = 0;

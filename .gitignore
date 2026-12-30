@@ -1,0 +1,17 @@
+# Gradle & Android build outputs
+.gradle/
+build/
+app/build/
+app/.cxx/
+local.properties
+*.apk
+*.aab
+
+# Host CMake builds
+core/build-host/
+core/build-*/
+
+# IDE
+.idea/
+*.iml
+.DS_Store
